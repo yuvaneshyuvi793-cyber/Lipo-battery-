@@ -1,0 +1,28 @@
+* Single-Cell LiPo CC-CV Charger — LTspice Netlist
+* V_max = 4.2 V, I_charge = 1 A, R_bat = 0.2 Ω (internal)
+* Transient simulation: 0 → 7200 s (2 hours)
+*
+* ── Sources ─────────────────────────────────────────────────
+Vin  VIN  0  DC 5.0          ; Input supply
+
+* ── Ideal CC-CV controller (behavioural) ───────────────────
+* Outputs a clamped voltage on node VCTRL
+Bcc  VCTRL 0  V = MIN(1.0 * 0.2 + V(VBAT), 4.2)
+
+* ── Switch / pass element (ideal) ──────────────────────────
+Rpass VIN VBAT 0.1   ; Series pass resistance
+
+* ── Battery model: capacitor + internal resistance ─────────
+Rbat  VBAT VBAT_INT  0.2   ; Internal resistance
+Cbat  VBAT_INT 0  3600     ; 1000 mAh ≈ 3600 C (from 3.0 V)
+IC    Cbat 3.0              ; Start at 3.0 V (discharged)
+
+* ── Current sense shunt ────────────────────────────────────
+Rshunt VIN VBAT  0.1
+
+* ── Simulation command ──────────────────────────────────────
+.tran 1 7200 0 1
+.measure TRAN t_cv WHEN V(VBAT)=4.2
+.measure TRAN i_term WHEN I(Rshunt)=0.05 CROSS=LAST
+
+.end
