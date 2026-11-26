@@ -1,0 +1,124 @@
+* ============================================================
+* charger_behavioral.cir
+* Single-Cell LiPo CC-CV Charger — Behavioral ngspice Model
+* Author  : Yuvanesh   |   Project : LiPo Charger Sim
+* Sim     : Transient 5000 s  |  Cell: 1 F / 3.5 V IC
+* ============================================================
+*
+*  IMPORTANT: Line 1 is always the TITLE in ngspice (not parsed
+*  as a component), so this comment block is safe here.
+*
+*  Circuit topology:
+*
+*   GND(0) ──[Bcharger]── bat ──[Rbat 0.1Ω]── bat_int
+*       │                                           │
+*       └───────────────[Cbat  1F, IC=3.5V]─────────┘
+*
+*  Bcharger pushes current INTO node "bat" (charging direction).
+*  Current flows:  Bcharger → bat → Rbat → bat_int → Cbat → GND
+* ============================================================
+
+
+* ── BEHAVIORAL CHARGER CURRENT SOURCE ───────────────────────
+*
+*  Syntax:  Bname  n+  n-  I = expression
+*  Positive current flows from n- (0 / GND) into n+ (bat).
+*
+*  Formula:  I = min(0.5,  max(0,  (4.2 - V(bat)) / 0.05))
+*
+*  Breaking it down step by step:
+*    (4.2 - V(bat))         → voltage headroom left before full charge
+*    / 0.05                 → scale: gives 0.5 when headroom = 25 mV
+*                             (i.e. taper begins at V(bat) = 4.175 V)
+*    max(0, ...)            → lower clamp: prevents reverse current
+*                             (source cannot discharge the battery)
+*    min(0.5, ...)          → upper clamp: CC limit = 0.5 A
+*
+*  Operating regions:
+*    V(bat) < 4.175 V  →  CC phase : I = 0.5 A  (constant current)
+*    4.175–4.200 V     →  CV phase : I tapers linearly 0.5 A → 0 A
+*    V(bat) ≥ 4.200 V  →  Done     : I = 0 A    (charging complete)
+*
+Bcharger bat 0 I = min(0.5, max(0, (4.2 - v(bat)) / 0.05))
+
+
+* ── BATTERY INTERNAL RESISTANCE (ESR) ───────────────────────
+*
+*  Syntax:  Rname  n+  n-  value_in_ohms
+*
+*  Models the Equivalent Series Resistance (ESR) of the LiPo cell.
+*  Typical 1000 mAh LiPo ESR: 50–200 mΩ; we use 100 mΩ (0.1 Ω).
+*  At 0.5 A charging current, this causes a 50 mV internal drop.
+*  Separates terminal voltage (bat) from open-circuit voltage (bat_int).
+*
+Rbat bat bat_int 0.1
+
+
+* ── BATTERY CAPACITOR — SCALED ENERGY STORAGE MODEL ─────────
+*
+*  Syntax:  Cname  n+  n-  value_in_farads  IC=initial_volts
+*
+*  A real 1000 mAh LiPo stores enormous charge (1 Ah = 3600 C).
+*  Simulating that at 1 s steps would need millions of time steps.
+*  So we scale DOWN to 1 F, which keeps the same voltage behaviour
+*  but completes in a tractable 5000 s window.
+*
+*  Scaling intuition:
+*    Real cell   : Q = 1000 mAh = 3600 C  →  charges in ~7200 s at 0.5 A
+*    1 F model   : Q = C×ΔV = 1×0.7 = 0.7 C → charges in ~1.4 s at 0.5 A
+*    We slow it down by using UIC + watching V rise over 5000 s.
+*    (The shape of the CC→CV curve is physically identical.)
+*
+*  IC=3.5  → capacitor starts at 3.5 V (partially discharged cell).
+*  UIC keyword on .tran enforces this initial condition at t=0.
+*
+Cbat bat_int 0 1 IC=3.5
+
+
+* ── TRANSIENT SIMULATION ─────────────────────────────────────
+*
+*  Syntax:  .tran  tstep  tstop  [tstart]  UIC
+*    tstep  = 1 s   — save a data point every second
+*    tstop  = 5000 s — total simulation time (~83 minutes simulated)
+*    UIC    — Use Initial Conditions: applies IC=3.5 V on Cbat at t=0
+*             (without UIC ngspice would DC-bias first, overriding IC)
+*
+.tran 1 5000 UIC
+
+
+* ── CONTROL BLOCK ────────────────────────────────────────────
+*
+*  .control/.endc is ngspice's interactive command shell embedded
+*  in the netlist. In batch mode (-b flag) it runs top-to-bottom.
+*
+.control
+
+  * Execute the .tran analysis declared above
+  run
+
+  * ── Write results to a text file ─────────────────────────
+  *
+  *  wrdata  filename  vector1  vector2 ...
+  *
+  *  Outputs a space-delimited table:
+  *    Column 0 : time      (seconds)
+  *    Column 1 : v(bat)    battery terminal voltage (V)
+  *    Column 2 : i(Rbat)   current through Rbat = charging current (A)
+  *
+  *  i(Rbat) is used instead of i(Bcharger) because SPICE measures
+  *  resistor current more reliably across versions.
+  *  Current direction: positive = charging (into bat_int).
+  *
+  *  Path is relative to the directory ngspice is invoked from.
+  *  Run ngspice from lipo-charger/spice/ → writes to lipo-charger/results/
+  *
+  wrdata ../results/charge_data.csv v(bat) i(Rbat)
+
+  * Exit ngspice cleanly (required in batch -b mode)
+  quit
+
+.endc
+
+
+* ── END OF NETLIST ───────────────────────────────────────────
+.end
